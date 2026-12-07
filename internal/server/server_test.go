@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"bynd-cms-backend/internal/auth"
 	"bynd-cms-backend/internal/config"
 )
 
@@ -101,5 +103,48 @@ func TestLoginAndCommunityProxy(t *testing.T) {
 	engine.ServeHTTP(users, request)
 	if users.Code != http.StatusOK {
 		t.Fatalf("users status = %d: %s", users.Code, users.Body.String())
+	}
+}
+
+func TestFirmwarePublicationRequiresAdministratorAndForwardsMetadata(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const metadata = `{"deviceModelId":"test-model","version":"0.0.8"}`
+	forwarded := make(chan string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		forwarded <- string(body)
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/internal/cms/devices/firmware-releases" ||
+			r.Header.Get("X-Internal-Token") != "device-test-token" || r.Header.Get("X-Reviewer-ID") != "operator" ||
+			r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("unexpected firmware release forwarding: %s %s", r.Method, r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"code":200000,"msg":"OK","data":{"id":"test"}}`))
+	}))
+	defer upstream.Close()
+	cfg := config.Config{
+		BYNDAPIBaseURL: upstream.URL, InternalToken: "device-test-token",
+		JWTSecret: "test-firmware-cms-secret", RequestTimeout: time.Second,
+	}
+	engine := New(cfg)
+	for _, test := range []struct {
+		role string
+		want int
+	}{{"", http.StatusUnauthorized}, {"R_USER", http.StatusForbidden}, {"R_SUPER", http.StatusOK}} {
+		request := httptest.NewRequest(http.MethodPost, "/api/devices/firmware-releases", bytes.NewBufferString(metadata))
+		if test.role != "" {
+			token, err := auth.NewService(cfg.JWTSecret).Issue("operator", test.role, "access", time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Authorization", "Bearer "+token)
+		}
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, request)
+		if response.Code != test.want {
+			t.Fatalf("role %q returned %d, want %d: %s", test.role, response.Code, test.want, response.Body)
+		}
+	}
+	if len(forwarded) != 1 || <-forwarded != metadata {
+		t.Fatal("only the authorized metadata should reach BYND")
 	}
 }

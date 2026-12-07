@@ -39,18 +39,21 @@ func NewClient(baseURL, token string, timeout time.Duration) *Client {
 	}
 }
 
-func (c *Client) Get(ctx context.Context, path string, query url.Values, reviewer string) (json.RawMessage, error) {
+func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body []byte, reviewer string) (json.RawMessage, error) {
 	endpoint := c.baseURL + path
 	if encoded := query.Encode(); encoded != "" {
 		endpoint += "?" + encoded
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, bytes.NewReader(nil))
+	request, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("create BYND device request: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("X-Internal-Token", c.token)
 	request.Header.Set("X-Reviewer-ID", reviewer)
+	if len(body) > 0 {
+		request.Header.Set("Content-Type", "application/json")
+	}
 
 	response, err := c.http.Do(request)
 	if err != nil {
