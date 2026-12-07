@@ -22,10 +22,12 @@ func TestClientForwardsDeviceQueryAndReviewer(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	data, err := NewClient(upstream.URL, "secret", time.Second).Get(
+	data, err := NewClient(upstream.URL, "secret", time.Second).Do(
 		context.Background(),
+		http.MethodGet,
 		"/api/v1/internal/cms/devices",
 		url.Values{"status": {"active"}},
+		nil,
 		"Admin",
 	)
 	if err != nil {
